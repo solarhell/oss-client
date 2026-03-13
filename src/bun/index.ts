@@ -183,6 +183,20 @@ const rpc = BrowserView.defineRPC<AppRPC>({
 				}
 				return buckets;
 			},
+			providerCreateBucket: async ({ name, region, storageClass, acl }) => {
+				const brand = getCurrentBrand();
+				if (brand === "aliyun") {
+					return aliProvider.createBucket(name, region, storageClass, acl);
+				}
+				return false;
+			},
+			providerDeleteBucket: async ({ name, region }) => {
+				const brand = getCurrentBrand();
+				if (brand === "aliyun") {
+					return aliProvider.deleteBucket(name, region);
+				}
+				return false;
+			},
 			providerGetDomains: async ({ bucket }) => {
 				return getProvider().getDomains(bucket);
 			},

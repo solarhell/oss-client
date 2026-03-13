@@ -27,6 +27,26 @@ export async function getBuckets(): Promise<BucketInfo[]> {
 	}));
 }
 
+export async function createBucket(
+	name: string,
+	region: string,
+	storageClass: string,
+	acl: string,
+): Promise<boolean> {
+	const c = new OSS({ accessKeyId, accessKeySecret, region });
+	await c.putBucket(name, { storageClass, acl } as any);
+	return true;
+}
+
+export async function deleteBucket(
+	name: string,
+	region: string,
+): Promise<boolean> {
+	const c = new OSS({ accessKeyId, accessKeySecret, region, bucket: name });
+	await c.deleteBucket(name);
+	return true;
+}
+
 export async function getBucketPermission(
 	bucket: string,
 	region: string,

@@ -33,12 +33,13 @@ import {
 	UnorderedListOutlined,
 	CheckCircleFilled,
 	LockOutlined,
+	SendOutlined,
 } from "@ant-design/icons";
 import { useAppStore } from "../stores/useAppStore";
 import { useSetupStore } from "../stores/useSetupStore";
 import { rpcRequest } from "../services/rpc-client";
 import { formatFileSize, formatDate, isImage } from "../services/utils";
-import type { FileItem } from "../../shared/types";
+import type { FileItem, BucketInfo } from "../../shared/types";
 import { DELIMITER } from "../services/constants";
 import { useTransferStore } from "../stores/useTransferStore";
 
@@ -67,6 +68,8 @@ export default function BucketPage() {
 	const [renameNewName, setRenameNewName] = useState("");
 	const [uploadProgress, setUploadProgress] = useState({ current: 0, total: 0 });
 	const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: FileItem } | null>(null);
+	const [moveFile, setMoveFile] = useState<FileItem | null>(null);
+	const [moveTarget, setMoveTarget] = useState("");
 	const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
 	const [expiresTime, setExpiresTime] = useState(defaultExpiresTime);
 	const dragCounter = useRef(0);
@@ -301,6 +304,34 @@ export default function BucketPage() {
 		setSelectedRowKeys([]);
 	};
 
+	const handleBatchCopyUrls = async () => {
+		const filesToCopy = files.filter(
+			(f) => selectedRowKeys.includes(f.key) && f.type !== "F",
+		);
+		if (filesToCopy.length === 0) {
+			message.warning("请选择文件（不含文件夹）");
+			return;
+		}
+		try {
+			const urls: string[] = [];
+			for (const file of filesToCopy) {
+				const url = await getFileUrl(file);
+				if (url) {
+					const filename = (file.key as string).split("/").pop() || "";
+					if (copyType === "markdown") {
+						urls.push(isImage(filename) ? `![${filename}](${url})` : `[${filename}](${url})`);
+					} else {
+						urls.push(url);
+					}
+				}
+			}
+			await navigator.clipboard.writeText(urls.join("\n"));
+			message.success(`已复制 ${urls.length} 个链接`);
+		} catch {
+			message.error("复制失败");
+		}
+	};
+
 	const handleUpload = async () => {
 		const paths = await rpcRequest.openFileDialog({
 			canChooseFiles: true,
@@ -397,6 +428,35 @@ export default function BucketPage() {
 		}
 	};
 
+	const openMove = (file: FileItem) => {
+		setMoveFile(file);
+		setMoveTarget(folderPath);
+	};
+
+	const handleMove = async () => {
+		if (!moveFile) return;
+		const oldKey = moveFile.key as string;
+		const filename = oldKey.split("/").pop() || "";
+		const target = moveTarget.endsWith(DELIMITER) || moveTarget === "" ? moveTarget : moveTarget + DELIMITER;
+		const newKey = target + filename;
+		if (oldKey === newKey) {
+			setMoveFile(null);
+			return;
+		}
+		try {
+			await rpcRequest.providerRenameFile({
+				bucket: selectedBucket,
+				items: [{ key: newKey, _key: oldKey }],
+			});
+			message.success("移动成功");
+			setMoveFile(null);
+			handleRefresh();
+		} catch (e) {
+			console.error("Move error:", e);
+			message.error(`移动失败: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	};
+
 	// Drag & drop upload
 	const handleDragEnter = (e: React.DragEvent) => {
 		e.preventDefault();
@@ -433,34 +493,71 @@ export default function BucketPage() {
 		});
 	};
 
+	const collectDropEntries = async (dataTransfer: DataTransfer): Promise<{ file: File; relativePath: string }[]> => {
+		const items = Array.from(dataTransfer.items);
+		const entries = items.map((item) => item.webkitGetAsEntry?.()).filter(Boolean) as FileSystemEntry[];
+
+		const result: { file: File; relativePath: string }[] = [];
+
+		const readEntry = async (entry: FileSystemEntry, path: string): Promise<void> => {
+			if (entry.isFile) {
+				const file = await new Promise<File>((resolve, reject) =>
+					(entry as FileSystemFileEntry).file(resolve, reject),
+				);
+				result.push({ file, relativePath: path + file.name });
+			} else if (entry.isDirectory) {
+				const dirReader = (entry as FileSystemDirectoryEntry).createReader();
+				const subEntries = await new Promise<FileSystemEntry[]>((resolve, reject) =>
+					dirReader.readEntries(resolve, reject),
+				);
+				for (const sub of subEntries) {
+					await readEntry(sub, path + entry.name + "/");
+				}
+			}
+		};
+
+		if (entries.length > 0) {
+			for (const entry of entries) {
+				await readEntry(entry, "");
+			}
+		} else {
+			const files = Array.from(dataTransfer.files);
+			for (const file of files) {
+				result.push({ file, relativePath: file.name });
+			}
+		}
+		return result;
+	};
+
 	const handleDrop = async (e: React.DragEvent) => {
 		e.preventDefault();
 		e.stopPropagation();
 		dragCounter.current = 0;
 		setDragging(false);
 
-		const droppedFiles = Array.from(e.dataTransfer.files);
-		if (droppedFiles.length === 0 || !selectedBucket) return;
+		if (!selectedBucket) return;
+		const collected = await collectDropEntries(e.dataTransfer);
+		if (collected.length === 0) return;
 
 		transfer.setVisible(true);
 		transfer.setActiveTab("upload");
 
-		const taskIds = droppedFiles.map((file) =>
-			transfer.addTask({ type: "upload", filename: file.name, key: folderPath + file.name, status: "waiting" }),
+		const taskIds = collected.map(({ relativePath }) =>
+			transfer.addTask({ type: "upload", filename: relativePath, key: folderPath + relativePath, status: "waiting" }),
 		);
 
 		setUploading(true);
-		setUploadProgress({ current: 0, total: droppedFiles.length });
+		setUploadProgress({ current: 0, total: collected.length });
 		let success = 0;
 		let failed = 0;
 
-		for (let i = 0; i < droppedFiles.length; i++) {
-			const file = droppedFiles[i];
-			setUploadProgress({ current: i + 1, total: droppedFiles.length });
+		for (let i = 0; i < collected.length; i++) {
+			const { file, relativePath } = collected[i];
+			setUploadProgress({ current: i + 1, total: collected.length });
 			transfer.updateTask(taskIds[i], { status: "active" });
 			try {
 				const base64 = await readFileAsBase64(file);
-				const key = folderPath + file.name;
+				const key = folderPath + relativePath;
 				const result = await rpcRequest.uploadFileContent({
 					bucket: selectedBucket,
 					key,
@@ -795,6 +892,12 @@ export default function BucketPage() {
 										label: "重命名",
 										onClick: () => openRename(record),
 									},
+									{
+										key: "move",
+										icon: <SendOutlined />,
+										label: "移动到",
+										onClick: () => openMove(record),
+									},
 									{ type: "divider" },
 									{
 										key: "delete",
@@ -1099,19 +1202,78 @@ export default function BucketPage() {
 		);
 	};
 
+	const [createBucketOpen, setCreateBucketOpen] = useState(false);
+	const [newBucketForm, setNewBucketForm] = useState({ name: "", region: "oss-cn-hangzhou", storageClass: "Standard", acl: "private" });
+	const [bucketCreating, setBucketCreating] = useState(false);
+	const { setBucketsInfo } = useAppStore();
+
+	const handleCreateBucket = async () => {
+		if (!newBucketForm.name.trim()) { message.warning("请输入 Bucket 名称"); return; }
+		setBucketCreating(true);
+		try {
+			await rpcRequest.providerCreateBucket(newBucketForm);
+			message.success("创建成功");
+			setCreateBucketOpen(false);
+			setNewBucketForm({ name: "", region: "oss-cn-hangzhou", storageClass: "Standard", acl: "private" });
+			const buckets = await rpcRequest.providerGetBuckets({});
+			setBucketsInfo(buckets);
+		} catch (e) {
+			message.error(`创建失败: ${e instanceof Error ? e.message : String(e)}`);
+		} finally {
+			setBucketCreating(false);
+		}
+	};
+
+	const handleDeleteBucket = (bucket: BucketInfo) => {
+		Modal.confirm({
+			title: "删除 Bucket",
+			content: `确定要删除「${bucket.name}」吗？Bucket 必须为空才能删除，此操作不可恢复。`,
+			okText: "删除",
+			okType: "danger",
+			cancelText: "取消",
+			onOk: async () => {
+				try {
+					await rpcRequest.providerDeleteBucket({ name: bucket.name, region: bucket.location || "" });
+					message.success("删除成功");
+					const buckets = await rpcRequest.providerGetBuckets({});
+					setBucketsInfo(buckets);
+				} catch (e) {
+					message.error(`删除失败: ${e instanceof Error ? e.message : String(e)}`);
+				}
+			},
+		});
+	};
+
 	if (!selectedBucket) {
+		const regionOptions = [
+			{ label: "华东1（杭州）", value: "oss-cn-hangzhou" },
+			{ label: "华东2（上海）", value: "oss-cn-shanghai" },
+			{ label: "华北1（青岛）", value: "oss-cn-qingdao" },
+			{ label: "华北2（北京）", value: "oss-cn-beijing" },
+			{ label: "华北3（张家口）", value: "oss-cn-zhangjiakou" },
+			{ label: "华南1（深圳）", value: "oss-cn-shenzhen" },
+			{ label: "华南2（河源）", value: "oss-cn-heyuan" },
+			{ label: "西南1（成都）", value: "oss-cn-chengdu" },
+			{ label: "中国（香港）", value: "oss-cn-hongkong" },
+			{ label: "美国西部（硅谷）", value: "oss-us-west-1" },
+			{ label: "新加坡", value: "oss-ap-southeast-1" },
+			{ label: "日本（东京）", value: "oss-ap-northeast-1" },
+		];
 		return (
 			<div style={{ height: "100%", overflow: "auto", padding: 20 }}>
-				<Typography.Title level={5} style={{ marginBottom: 16 }}>Bucket 列表</Typography.Title>
+				<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+					<Typography.Title level={5} style={{ margin: 0 }}>Bucket 列表</Typography.Title>
+					<Button type="primary" icon={<FolderAddOutlined />} onClick={() => setCreateBucketOpen(true)}>
+						创建 Bucket
+					</Button>
+				</div>
 				<Table
 					rowKey="name"
 					dataSource={bucketsInfo}
 					pagination={false}
 					size="middle"
 					onRow={(record) => ({
-						onClick: () => {
-							setSelectedBucket(record.name);
-						},
+						onClick: () => setSelectedBucket(record.name),
 						style: { cursor: "pointer" },
 					})}
 					columns={[
@@ -1143,12 +1305,7 @@ export default function BucketPage() {
 							key: "storageClass",
 							width: 120,
 							render: (v: string) => {
-								const map: Record<string, string> = {
-									Standard: "标准存储",
-									IA: "低频访问",
-									Archive: "归档存储",
-									ColdArchive: "冷归档",
-								};
+								const map: Record<string, string> = { Standard: "标准存储", IA: "低频访问", Archive: "归档存储", ColdArchive: "冷归档" };
 								return map[v] || v || "—";
 							},
 						},
@@ -1166,8 +1323,81 @@ export default function BucketPage() {
 							width: 180,
 							render: (d: string) => d ? new Date(d).toLocaleString("zh-CN") : "—",
 						},
+						{
+							title: "操作",
+							key: "actions",
+							width: 80,
+							render: (_: unknown, record) => (
+								<Button
+									type="link"
+									size="small"
+									danger
+									onClick={(e) => { e.stopPropagation(); handleDeleteBucket(record); }}
+								>
+									删除
+								</Button>
+							),
+						},
 					]}
 				/>
+				<Modal
+					title="创建 Bucket"
+					open={createBucketOpen}
+					onOk={handleCreateBucket}
+					onCancel={() => setCreateBucketOpen(false)}
+					okText="创建"
+					cancelText="取消"
+					confirmLoading={bucketCreating}
+					okButtonProps={{ disabled: !newBucketForm.name.trim() }}
+				>
+					<div style={{ display: "flex", flexDirection: "column", gap: 16, padding: "8px 0" }}>
+						<div>
+							<div style={{ marginBottom: 4, fontWeight: 500 }}>Bucket 名称</div>
+							<Input
+								value={newBucketForm.name}
+								onChange={(e) => setNewBucketForm((f) => ({ ...f, name: e.target.value }))}
+								placeholder="只允许小写字母、数字和短横线"
+								autoFocus
+							/>
+						</div>
+						<div>
+							<div style={{ marginBottom: 4, fontWeight: 500 }}>地域</div>
+							<Select
+								value={newBucketForm.region}
+								onChange={(v) => setNewBucketForm((f) => ({ ...f, region: v }))}
+								options={regionOptions}
+								style={{ width: "100%" }}
+							/>
+						</div>
+						<div>
+							<div style={{ marginBottom: 4, fontWeight: 500 }}>存储类型</div>
+							<Select
+								value={newBucketForm.storageClass}
+								onChange={(v) => setNewBucketForm((f) => ({ ...f, storageClass: v }))}
+								options={[
+									{ label: "标准存储", value: "Standard" },
+									{ label: "低频访问", value: "IA" },
+									{ label: "归档存储", value: "Archive" },
+									{ label: "冷归档", value: "ColdArchive" },
+								]}
+								style={{ width: "100%" }}
+							/>
+						</div>
+						<div>
+							<div style={{ marginBottom: 4, fontWeight: 500 }}>读写权限</div>
+							<Select
+								value={newBucketForm.acl}
+								onChange={(v) => setNewBucketForm((f) => ({ ...f, acl: v }))}
+								options={[
+									{ label: "私有", value: "private" },
+									{ label: "公共读", value: "public-read" },
+									{ label: "公共读写", value: "public-read-write" },
+								]}
+								style={{ width: "100%" }}
+							/>
+						</div>
+					</div>
+				</Modal>
 			</div>
 		);
 	}
@@ -1498,6 +1728,13 @@ export default function BucketPage() {
 					</span>
 					<Button
 						size="small"
+						icon={<CopyOutlined />}
+						onClick={handleBatchCopyUrls}
+					>
+						复制链接
+					</Button>
+					<Button
+						size="small"
 						icon={<DownloadOutlined />}
 						onClick={handleBatchDownload}
 					>
@@ -1591,6 +1828,27 @@ export default function BucketPage() {
 				/>
 			</Modal>
 
+			{/* Move modal */}
+			<Modal
+				title="移动到"
+				open={!!moveFile}
+				onOk={handleMove}
+				onCancel={() => setMoveFile(null)}
+				okText="移动"
+				cancelText="取消"
+			>
+				<div style={{ marginBottom: 8, color: token.colorTextSecondary, fontSize: 13 }}>
+					移动「{moveFile ? (moveFile.key as string).split("/").pop() : ""}」到目录：
+				</div>
+				<Input
+					value={moveTarget}
+					onChange={(e) => setMoveTarget(e.target.value)}
+					onPressEnter={handleMove}
+					autoFocus
+					placeholder="目标目录路径，如 images/2024/（留空表示根目录）"
+				/>
+			</Modal>
+
 			{/* Context menu */}
 			{contextMenu && (
 				<div
@@ -1617,6 +1875,7 @@ export default function BucketPage() {
 							<ContextMenuItem icon={<CopyOutlined />} label="复制链接" onClick={() => { handleCopyUrl(contextMenu.file); setContextMenu(null); }} />
 							<ContextMenuItem icon={<DownloadOutlined />} label="下载" onClick={() => { handleDownload(contextMenu.file); setContextMenu(null); }} />
 							<ContextMenuItem icon={<EditOutlined />} label="重命名" onClick={() => { openRename(contextMenu.file); setContextMenu(null); }} />
+							<ContextMenuItem icon={<SendOutlined />} label="移动到" onClick={() => { openMove(contextMenu.file); setContextMenu(null); }} />
 							<div style={{ height: 1, background: token.colorBorderSecondary, margin: "4px 0" }} />
 							<ContextMenuItem icon={<DeleteOutlined />} label="删除" danger onClick={() => { handleDelete(contextMenu.file); setContextMenu(null); }} />
 						</>

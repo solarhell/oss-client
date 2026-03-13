@@ -147,6 +147,14 @@ export type AppRPC = {
 				params: {};
 				response: BucketInfo[];
 			};
+			providerCreateBucket: {
+				params: { name: string; region: string; storageClass: string; acl: string };
+				response: boolean;
+			};
+			providerDeleteBucket: {
+				params: { name: string; region: string };
+				response: boolean;
+			};
 			providerGetDomains: {
 				params: { bucket: string };
 				response: string[];
