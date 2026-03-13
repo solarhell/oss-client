@@ -22,6 +22,8 @@ export async function getBuckets(): Promise<BucketInfo[]> {
 		name: b.name,
 		permission: 0,
 		location: b.region,
+		storageClass: b.storageClass,
+		creationDate: b.creationDate,
 	}));
 }
 

@@ -8,6 +8,7 @@ import {
 } from "@ant-design/icons";
 import { useAppStore } from "../stores/useAppStore";
 import BucketIcon from "../components/BucketIcon";
+import TransferManager from "../components/TransferManager";
 
 const { Sider, Content } = Layout;
 const { useToken } = theme;
@@ -154,9 +155,13 @@ export default function MainLayout() {
 						overflow: "hidden",
 						display: "flex",
 						flexDirection: "column",
+						position: "relative",
 					}}
 				>
-					<Outlet />
+					<div style={{ flex: 1, minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+						<Outlet />
+					</div>
+					<TransferManager />
 				</Content>
 			</Layout>
 		</Layout>

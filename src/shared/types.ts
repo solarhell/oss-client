@@ -17,6 +17,8 @@ export interface BucketInfo {
 	name: string;
 	permission: number;
 	location?: string;
+	storageClass?: string;
+	creationDate?: string;
 }
 
 export interface FileItem {

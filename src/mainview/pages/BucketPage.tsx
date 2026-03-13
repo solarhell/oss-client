@@ -14,6 +14,7 @@ import {
 	Tooltip,
 	theme,
 	Typography,
+	Select,
 } from "antd";
 import type { TableProps } from "antd";
 import {
@@ -28,6 +29,10 @@ import {
 	DownloadOutlined,
 	MoreOutlined,
 	EditOutlined,
+	AppstoreOutlined,
+	UnorderedListOutlined,
+	CheckCircleFilled,
+	LockOutlined,
 } from "@ant-design/icons";
 import { useAppStore } from "../stores/useAppStore";
 import { useSetupStore } from "../stores/useSetupStore";
@@ -35,10 +40,12 @@ import { rpcRequest } from "../services/rpc-client";
 import { formatFileSize, formatDate, isImage } from "../services/utils";
 import type { FileItem } from "../../shared/types";
 import { DELIMITER } from "../services/constants";
+import { useTransferStore } from "../stores/useTransferStore";
 
 export default function BucketPage() {
-	const { selectedBucket, updateBucketInfo, bucketsInfo } = useAppStore();
-	const { expiresTime, deleteNoAsk, copyType } = useSetupStore();
+	const { selectedBucket, setSelectedBucket, updateBucketInfo, bucketsInfo } = useAppStore();
+	const { deleteNoAsk, copyType, showType, update: updateSetup, expiresTime: defaultExpiresTime } = useSetupStore();
+	const transfer = useTransferStore();
 	const { token } = theme.useToken();
 
 	const bucketPermission =
@@ -60,6 +67,8 @@ export default function BucketPage() {
 	const [renameNewName, setRenameNewName] = useState("");
 	const [uploadProgress, setUploadProgress] = useState({ current: 0, total: 0 });
 	const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: FileItem } | null>(null);
+	const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
+	const [expiresTime, setExpiresTime] = useState(defaultExpiresTime);
 	const dragCounter = useRef(0);
 
 	const listRef = useRef<HTMLDivElement>(null);
@@ -170,12 +179,12 @@ export default function BucketPage() {
 		}
 	};
 
-	const getFileUrl = (file: FileItem) =>
+	const getFileUrl = (file: FileItem, deadline?: number) =>
 		rpcRequest.providerGenerateUrl({
 			domain: "",
 			key: file.key as string,
 			permission: bucketPermission,
-			deadline: bucketPermission === 1 ? expiresTime : undefined,
+			deadline: bucketPermission === 1 ? (deadline ?? expiresTime) : undefined,
 		});
 
 	const handleCopyUrl = async (file: FileItem) => {
@@ -203,16 +212,25 @@ export default function BucketPage() {
 	};
 
 	const doDelete = async (keys: string[]) => {
+		const taskIds = keys.map((key) => {
+			const filename = key.split("/").pop() || key;
+			return transfer.addTask({ type: "delete", filename, key, status: "waiting" });
+		});
+		transfer.setVisible(true);
+		transfer.setActiveTab("delete");
 		try {
+			taskIds.forEach((id) => transfer.updateTask(id, { status: "active" }));
 			await rpcRequest.providerRemoveFiles({
 				bucket: selectedBucket,
 				keys,
 			});
+			taskIds.forEach((id) => transfer.updateTask(id, { status: "done" }));
 			message.success(keys.length > 1 ? `已删除 ${keys.length} 个文件` : "删除成功");
 			setSelectedRowKeys([]);
 			handleRefresh();
 		} catch (e) {
 			console.error("Delete error:", e);
+			taskIds.forEach((id) => transfer.updateTask(id, { status: "error", error: e instanceof Error ? e.message : "删除失败" }));
 			message.error(`删除失败: ${e instanceof Error ? e.message : String(e)}`);
 		}
 	};
@@ -251,20 +269,36 @@ export default function BucketPage() {
 	};
 
 	const handleDownload = async (file: FileItem) => {
+		const filename = (file.key as string).split("/").pop() || "download";
+		const taskId = transfer.addTask({ type: "download", filename, key: file.key, status: "waiting" });
+		transfer.setVisible(true);
+		transfer.setActiveTab("download");
 		try {
+			transfer.updateTask(taskId, { status: "active" });
 			const url = await getFileUrl(file);
-			if (!url) return;
-			const filename =
-				(file.key as string).split("/").pop() || "download";
-			const ok = await rpcRequest.downloadFile({
-				url,
-				options: { filename, count: 1 },
-			});
-			if (ok) message.success("下载完成");
-			else message.error("下载失败");
-		} catch {
-			message.error("下载失败");
+			if (!url) throw new Error("无法生成 URL");
+			const ok = await rpcRequest.downloadFile({ url, options: { filename, count: 1 } });
+			if (ok) transfer.updateTask(taskId, { status: "done" });
+			else throw new Error("下载失败");
+		} catch (e) {
+			transfer.updateTask(taskId, { status: "error", error: e instanceof Error ? e.message : "下载失败" });
 		}
+	};
+
+	const handleBatchDownload = async () => {
+		const filesToDownload = files.filter(
+			(f) => selectedRowKeys.includes(f.key) && f.type !== "F",
+		);
+		if (filesToDownload.length === 0) {
+			message.warning("请选择文件（不含文件夹）");
+			return;
+		}
+		transfer.setVisible(true);
+		transfer.setActiveTab("download");
+		for (const file of filesToDownload) {
+			handleDownload(file);
+		}
+		setSelectedRowKeys([]);
 	};
 
 	const handleUpload = async () => {
@@ -275,12 +309,20 @@ export default function BucketPage() {
 		});
 		if (!paths || paths.length === 0) return;
 		const wrapped = await rpcRequest.readDirectory({ paths });
+		transfer.setVisible(true);
+		transfer.setActiveTab("upload");
+
+		const taskIds = wrapped.map((file) =>
+			transfer.addTask({ type: "upload", filename: file.name, key: folderPath + file.relativePath, status: "waiting" }),
+		);
+
 		setUploading(true);
 		setUploadProgress({ current: 0, total: wrapped.length });
 		let failed = 0;
 		for (let i = 0; i < wrapped.length; i++) {
 			const file = wrapped[i];
 			setUploadProgress({ current: i + 1, total: wrapped.length });
+			transfer.updateTask(taskIds[i], { status: "active" });
 			const key = folderPath + file.relativePath;
 			try {
 				await rpcRequest.providerUploadFile({
@@ -288,10 +330,11 @@ export default function BucketPage() {
 					key,
 					path: file.path,
 				});
+				transfer.updateTask(taskIds[i], { status: "done" });
 			} catch (e) {
 				console.error("Upload error:", e);
 				failed++;
-				message.error(`上传失败: ${file.name}`);
+				transfer.updateTask(taskIds[i], { status: "error", error: e instanceof Error ? e.message : "上传失败" });
 			}
 		}
 		setUploading(false);
@@ -399,6 +442,13 @@ export default function BucketPage() {
 		const droppedFiles = Array.from(e.dataTransfer.files);
 		if (droppedFiles.length === 0 || !selectedBucket) return;
 
+		transfer.setVisible(true);
+		transfer.setActiveTab("upload");
+
+		const taskIds = droppedFiles.map((file) =>
+			transfer.addTask({ type: "upload", filename: file.name, key: folderPath + file.name, status: "waiting" }),
+		);
+
 		setUploading(true);
 		setUploadProgress({ current: 0, total: droppedFiles.length });
 		let success = 0;
@@ -407,6 +457,7 @@ export default function BucketPage() {
 		for (let i = 0; i < droppedFiles.length; i++) {
 			const file = droppedFiles[i];
 			setUploadProgress({ current: i + 1, total: droppedFiles.length });
+			transfer.updateTask(taskIds[i], { status: "active" });
 			try {
 				const base64 = await readFileAsBase64(file);
 				const key = folderPath + file.name;
@@ -415,11 +466,17 @@ export default function BucketPage() {
 					key,
 					base64,
 				});
-				if (result) success++;
-				else failed++;
+				if (result) {
+					success++;
+					transfer.updateTask(taskIds[i], { status: "done" });
+				} else {
+					failed++;
+					transfer.updateTask(taskIds[i], { status: "error", error: "上传失败" });
+				}
 			} catch (e) {
 				console.error("Drop upload error:", e);
 				failed++;
+				transfer.updateTask(taskIds[i], { status: "error", error: e instanceof Error ? e.message : "上传失败" });
 			}
 		}
 
@@ -508,6 +565,29 @@ export default function BucketPage() {
 		document.addEventListener("keydown", handler);
 		return () => document.removeEventListener("keydown", handler);
 	}, [selectedRowKeys, files, folderPath]);
+
+	// Generate thumbnail URLs for grid view
+	useEffect(() => {
+		if (showType !== "grid") return;
+		const imageFiles = files.filter((f) => f.type !== "F" && isImage(f.key));
+		const missing = imageFiles.filter((f) => !thumbUrls[f.key]);
+		if (missing.length === 0) return;
+		let cancelled = false;
+		(async () => {
+			const newUrls: Record<string, string> = {};
+			for (const file of missing) {
+				if (cancelled) break;
+				try {
+					const url = await getFileUrl(file);
+					if (url) newUrls[file.key] = url;
+				} catch { /* ignore */ }
+			}
+			if (!cancelled && Object.keys(newUrls).length > 0) {
+				setThumbUrls((prev) => ({ ...prev, ...newUrls }));
+			}
+		})();
+		return () => { cancelled = true; };
+	}, [files, showType]);
 
 	const pathParts = folderPath.split(DELIMITER).filter(Boolean);
 
@@ -743,8 +823,22 @@ export default function BucketPage() {
 	const openDetail = async (file: FileItem) => {
 		setDetailFile(file);
 		setDetailUrl("");
+		setExpiresTime(defaultExpiresTime);
 		try {
 			const url = await getFileUrl(file);
+			setDetailUrl(url || "");
+		} catch {
+			setDetailUrl("");
+		}
+	};
+
+	const refreshDetailUrl = async (deadline: number) => {
+		if (!detailFile) return;
+		setExpiresTime(deadline);
+		updateSetup("expiresTime", deadline);
+		setDetailUrl("");
+		try {
+			const url = await getFileUrl(detailFile, deadline);
 			setDetailUrl(url || "");
 		} catch {
 			setDetailUrl("");
@@ -857,6 +951,27 @@ export default function BucketPage() {
 					)}
 
 					{/* URL section */}
+					{bucketPermission === 1 && (
+						<div style={rowStyle}>
+							<span style={labelStyle}>链接有效期</span>
+							<div style={valueStyle}>
+								<Select
+									size="small"
+									value={expiresTime}
+									onChange={(v) => refreshDetailUrl(v)}
+									style={{ width: 160 }}
+									options={[
+										{ label: "5 分钟", value: 300 },
+										{ label: "15 分钟", value: 900 },
+										{ label: "1 小时", value: 3600 },
+										{ label: "6 小时", value: 21600 },
+										{ label: "1 天", value: 86400 },
+										{ label: "7 天", value: 604800 },
+									]}
+								/>
+							</div>
+						</div>
+					)}
 					<div style={rowStyle}>
 						<span style={labelStyle}>URL</span>
 						<div style={valueStyle}>
@@ -986,15 +1101,73 @@ export default function BucketPage() {
 
 	if (!selectedBucket) {
 		return (
-			<div
-				style={{
-					height: "100%",
-					display: "flex",
-					alignItems: "center",
-					justifyContent: "center",
-				}}
-			>
-				<Empty description="请选择存储桶" />
+			<div style={{ height: "100%", overflow: "auto", padding: 20 }}>
+				<Typography.Title level={5} style={{ marginBottom: 16 }}>Bucket 列表</Typography.Title>
+				<Table
+					rowKey="name"
+					dataSource={bucketsInfo}
+					pagination={false}
+					size="middle"
+					onRow={(record) => ({
+						onClick: () => {
+							setSelectedBucket(record.name);
+						},
+						style: { cursor: "pointer" },
+					})}
+					columns={[
+						{
+							title: "Bucket 名称",
+							dataIndex: "name",
+							key: "name",
+							render: (name: string, record) => (
+								<Space>
+									<a>{name}</a>
+									{record.permission === 1 && (
+										<span style={{ color: "#faad14", fontSize: 12 }}>
+											<LockOutlined /> 私有
+										</span>
+									)}
+								</Space>
+							),
+						},
+						{
+							title: "地域",
+							dataIndex: "location",
+							key: "location",
+							width: 160,
+							render: (loc: string) => loc || "—",
+						},
+						{
+							title: "存储类型",
+							dataIndex: "storageClass",
+							key: "storageClass",
+							width: 120,
+							render: (v: string) => {
+								const map: Record<string, string> = {
+									Standard: "标准存储",
+									IA: "低频访问",
+									Archive: "归档存储",
+									ColdArchive: "冷归档",
+								};
+								return map[v] || v || "—";
+							},
+						},
+						{
+							title: "权限",
+							dataIndex: "permission",
+							key: "permission",
+							width: 100,
+							render: (p: number) => (p === 1 ? "私有" : "公共读"),
+						},
+						{
+							title: "创建时间",
+							dataIndex: "creationDate",
+							key: "creationDate",
+							width: 180,
+							render: (d: string) => d ? new Date(d).toLocaleString("zh-CN") : "—",
+						},
+					]}
+				/>
 			</div>
 		);
 	}
@@ -1113,6 +1286,22 @@ export default function BucketPage() {
 							onSearch={handleSearch}
 							style={{ width: 240 }}
 						/>
+						<Button.Group>
+							<Tooltip title="列表视图">
+								<Button
+									icon={<UnorderedListOutlined />}
+									type={showType === "list" ? "primary" : "default"}
+									onClick={() => updateSetup("showType", "list")}
+								/>
+							</Tooltip>
+							<Tooltip title="网格视图">
+								<Button
+									icon={<AppstoreOutlined />}
+									type={showType === "grid" ? "primary" : "default"}
+									onClick={() => updateSetup("showType", "grid")}
+								/>
+							</Tooltip>
+						</Button.Group>
 						<Tooltip title="刷新">
 							<Button
 								icon={<ReloadOutlined />}
@@ -1123,7 +1312,7 @@ export default function BucketPage() {
 				</div>
 			</div>
 
-			{/* Table */}
+			{/* File list / grid */}
 			<div
 				ref={listRef}
 				onScroll={handleScroll}
@@ -1134,41 +1323,150 @@ export default function BucketPage() {
 					padding: "0 20px",
 				}}
 			>
-				<Table<FileItem>
-					rowKey="key"
-					columns={columns}
-					dataSource={displayFiles}
-					loading={loading && files.length === 0}
-					pagination={false}
-					size="middle"
-					rowSelection={{
-						selectedRowKeys,
-						onChange: (keys) => setSelectedRowKeys(keys),
-					}}
-					locale={{
-						emptyText: (
-							<Empty
-								description="暂无文件"
-								image={Empty.PRESENTED_IMAGE_SIMPLE}
-							/>
-						),
-					}}
-					onRow={(record) => ({
-						onClick: () => {
-							if (record.type === "F") {
-								handleFolderClick(record.key);
-							}
-						},
-						onContextMenu: (e) => {
-							e.preventDefault();
-							setContextMenu({ x: e.clientX, y: e.clientY, file: record });
-						},
-						style: {
-							cursor:
-								record.type === "F" ? "pointer" : "default",
-						},
-					})}
-				/>
+				{showType === "grid" ? (
+					<>
+						{loading && files.length === 0 ? (
+							<div style={{ padding: 48, display: "flex", justifyContent: "center" }}>
+								<Spin />
+							</div>
+						) : displayFiles.length === 0 ? (
+							<Empty description="暂无文件" image={Empty.PRESENTED_IMAGE_SIMPLE} style={{ padding: 48 }} />
+						) : (
+							<div style={{ display: "flex", flexWrap: "wrap", gap: 12, padding: "8px 0" }}>
+								{displayFiles.map((file) => {
+									const isFolder = file.type === "F";
+									const displayName = getDisplayName(file.key);
+									const fileIsImage = !isFolder && isImage(file.key);
+									const selected = selectedRowKeys.includes(file.key);
+									return (
+										<div
+											key={file.key}
+											style={{
+												width: 140,
+												borderRadius: 8,
+												border: `2px solid ${selected ? token.colorPrimary : token.colorBorderSecondary}`,
+												background: selected ? token.colorPrimaryBg : token.colorBgContainer,
+												cursor: "pointer",
+												position: "relative",
+												transition: "border-color 0.2s, background 0.2s",
+												overflow: "hidden",
+											}}
+											onClick={(e) => {
+												if (e.metaKey || e.ctrlKey) {
+													setSelectedRowKeys((prev) =>
+														prev.includes(file.key)
+															? prev.filter((k) => k !== file.key)
+															: [...prev, file.key],
+													);
+												} else if (isFolder) {
+													handleFolderClick(file.key);
+												} else {
+													openDetail(file);
+												}
+											}}
+											onContextMenu={(e) => {
+												e.preventDefault();
+												setContextMenu({ x: e.clientX, y: e.clientY, file });
+											}}
+											onDoubleClick={() => {
+												if (isFolder) handleFolderClick(file.key);
+											}}
+										>
+											{/* Selection indicator */}
+											{selected && (
+												<CheckCircleFilled
+													style={{
+														position: "absolute",
+														top: 6,
+														left: 6,
+														zIndex: 2,
+														fontSize: 18,
+														color: token.colorPrimary,
+													}}
+												/>
+											)}
+											{/* Thumbnail area */}
+											<div
+												style={{
+													height: 100,
+													display: "flex",
+													alignItems: "center",
+													justifyContent: "center",
+													background: token.colorFillQuaternary,
+													overflow: "hidden",
+												}}
+											>
+												{isFolder ? (
+													<FolderOutlined style={{ fontSize: 40, color: "#faad14" }} />
+												) : fileIsImage && thumbUrls[file.key] ? (
+													<img
+														src={thumbUrls[file.key]}
+														alt={displayName}
+														style={{ maxWidth: "100%", maxHeight: 100, objectFit: "cover" }}
+													/>
+												) : (
+													<FileOutlined style={{ fontSize: 40, color: token.colorTextQuaternary }} />
+												)}
+											</div>
+											{/* File name */}
+											<div
+												style={{
+													padding: "6px 8px",
+													fontSize: 12,
+													lineHeight: 1.4,
+													overflow: "hidden",
+													textOverflow: "ellipsis",
+													whiteSpace: "nowrap",
+													textAlign: "center",
+													color: token.colorText,
+												}}
+												title={displayName}
+											>
+												{displayName}
+											</div>
+										</div>
+									);
+								})}
+							</div>
+						)}
+					</>
+				) : (
+					<Table<FileItem>
+						rowKey="key"
+						columns={columns}
+						dataSource={displayFiles}
+						loading={loading && files.length === 0}
+						pagination={false}
+						size="middle"
+						rowSelection={{
+							selectedRowKeys,
+							onChange: (keys) => setSelectedRowKeys(keys),
+						}}
+						locale={{
+							emptyText: (
+								<Empty
+									description="暂无文件"
+									image={Empty.PRESENTED_IMAGE_SIMPLE}
+								/>
+							),
+						}}
+						onRow={(record) => ({
+							onClick: () => {
+								if (record.type === "F") {
+									handleFolderClick(record.key);
+								}
+							},
+							onContextMenu: (e) => {
+								e.preventDefault();
+								setContextMenu({ x: e.clientX, y: e.clientY, file: record });
+							},
+							style: {
+								cursor:
+									record.type === "F" ? "pointer" : "default",
+							},
+						})}
+					/>
+				)}
 				{loading && files.length > 0 && (
 					<div
 						style={{
@@ -1198,6 +1496,13 @@ export default function BucketPage() {
 					<span style={{ color: token.colorTextSecondary, fontSize: 13 }}>
 						已选择 {selectedRowKeys.length} 项
 					</span>
+					<Button
+						size="small"
+						icon={<DownloadOutlined />}
+						onClick={handleBatchDownload}
+					>
+						批量下载
+					</Button>
 					<Button
 						size="small"
 						danger
