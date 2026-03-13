@@ -1,0 +1,21 @@
+node_modules/
+dist/
+build/
+*.app
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Bun
+bun.lock
+
+# Env
+.env
+.env.*
