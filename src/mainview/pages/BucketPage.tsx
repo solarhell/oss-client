@@ -27,6 +27,7 @@ import {
 	InboxOutlined,
 	DownloadOutlined,
 	MoreOutlined,
+	EditOutlined,
 } from "@ant-design/icons";
 import { useAppStore } from "../stores/useAppStore";
 import { useSetupStore } from "../stores/useSetupStore";
@@ -37,7 +38,7 @@ import { DELIMITER } from "../services/constants";
 
 export default function BucketPage() {
 	const { selectedBucket, updateBucketInfo, bucketsInfo } = useAppStore();
-	const { expiresTime } = useSetupStore();
+	const { expiresTime, deleteNoAsk, copyType } = useSetupStore();
 	const { token } = theme.useToken();
 
 	const bucketPermission =
@@ -55,6 +56,10 @@ export default function BucketPage() {
 	const [searchText, setSearchText] = useState("");
 	const [newFolderModalOpen, setNewFolderModalOpen] = useState(false);
 	const [newFolderName, setNewFolderName] = useState("");
+	const [renameFile, setRenameFile] = useState<FileItem | null>(null);
+	const [renameNewName, setRenameNewName] = useState("");
+	const [uploadProgress, setUploadProgress] = useState({ current: 0, total: 0 });
+	const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: FileItem } | null>(null);
 	const dragCounter = useRef(0);
 
 	const listRef = useRef<HTMLDivElement>(null);
@@ -177,7 +182,12 @@ export default function BucketPage() {
 		try {
 			const url = await getFileUrl(file);
 			if (url) {
-				await navigator.clipboard.writeText(url);
+				const filename = (file.key as string).split("/").pop() || "";
+				let text = url;
+				if (copyType === "markdown") {
+					text = isImage(filename) ? `![${filename}](${url})` : `[${filename}](${url})`;
+				}
+				await navigator.clipboard.writeText(text);
 				message.success("链接已复制");
 			}
 		} catch {
@@ -192,8 +202,27 @@ export default function BucketPage() {
 		loadResources(folderPath);
 	};
 
+	const doDelete = async (keys: string[]) => {
+		try {
+			await rpcRequest.providerRemoveFiles({
+				bucket: selectedBucket,
+				keys,
+			});
+			message.success(keys.length > 1 ? `已删除 ${keys.length} 个文件` : "删除成功");
+			setSelectedRowKeys([]);
+			handleRefresh();
+		} catch (e) {
+			console.error("Delete error:", e);
+			message.error(`删除失败: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	};
+
 	const handleDelete = (file: FileItem) => {
 		const key = file.key as string;
+		if (deleteNoAsk) {
+			doDelete([key]);
+			return;
+		}
 		const displayName = getDisplayName(key);
 		Modal.confirm({
 			title: "确认删除",
@@ -201,46 +230,23 @@ export default function BucketPage() {
 			okText: "删除",
 			okType: "danger",
 			cancelText: "取消",
-			onOk: async () => {
-				try {
-					await rpcRequest.providerRemoveFiles({
-						bucket: selectedBucket,
-						keys: [key],
-					});
-					message.success("删除成功");
-					handleRefresh();
-				} catch (e) {
-					console.error("Delete error:", e);
-					message.error(
-						`删除失败: ${e instanceof Error ? e.message : String(e)}`,
-					);
-				}
-			},
+			onOk: () => doDelete([key]),
 		});
 	};
 
 	const handleBatchDelete = () => {
 		if (selectedRowKeys.length === 0) return;
+		if (deleteNoAsk) {
+			doDelete(selectedRowKeys as string[]);
+			return;
+		}
 		Modal.confirm({
 			title: "批量删除",
 			content: `确定要删除选中的 ${selectedRowKeys.length} 个文件吗？此操作不可恢复。`,
 			okText: "删除",
 			okType: "danger",
 			cancelText: "取消",
-			onOk: async () => {
-				try {
-					await rpcRequest.providerRemoveFiles({
-						bucket: selectedBucket,
-						keys: selectedRowKeys as string[],
-					});
-					message.success(`已删除 ${selectedRowKeys.length} 个文件`);
-					setSelectedRowKeys([]);
-					handleRefresh();
-				} catch (e) {
-					console.error("Batch delete error:", e);
-					message.error("批量删除失败");
-				}
-			},
+			onOk: () => doDelete(selectedRowKeys as string[]),
 		});
 	};
 
@@ -269,7 +275,12 @@ export default function BucketPage() {
 		});
 		if (!paths || paths.length === 0) return;
 		const wrapped = await rpcRequest.readDirectory({ paths });
-		for (const file of wrapped) {
+		setUploading(true);
+		setUploadProgress({ current: 0, total: wrapped.length });
+		let failed = 0;
+		for (let i = 0; i < wrapped.length; i++) {
+			const file = wrapped[i];
+			setUploadProgress({ current: i + 1, total: wrapped.length });
 			const key = folderPath + file.relativePath;
 			try {
 				await rpcRequest.providerUploadFile({
@@ -279,10 +290,16 @@ export default function BucketPage() {
 				});
 			} catch (e) {
 				console.error("Upload error:", e);
+				failed++;
 				message.error(`上传失败: ${file.name}`);
 			}
 		}
-		message.success(`上传完成 (${wrapped.length} 个文件)`);
+		setUploading(false);
+		if (failed > 0) {
+			message.warning(`上传完成: ${wrapped.length - failed} 成功, ${failed} 失败`);
+		} else {
+			message.success(`上传完成 (${wrapped.length} 个文件)`);
+		}
 		handleRefresh();
 	};
 
@@ -306,6 +323,34 @@ export default function BucketPage() {
 		} catch (e) {
 			console.error("Create folder error:", e);
 			message.error("创建目录失败");
+		}
+	};
+
+	const openRename = (file: FileItem) => {
+		const name = (file.key as string).split("/").pop() || "";
+		setRenameFile(file);
+		setRenameNewName(name);
+	};
+
+	const handleRename = async () => {
+		if (!renameFile || !renameNewName.trim()) return;
+		const oldKey = renameFile.key as string;
+		const newKey = folderPath + renameNewName.trim();
+		if (oldKey === newKey) {
+			setRenameFile(null);
+			return;
+		}
+		try {
+			await rpcRequest.providerRenameFile({
+				bucket: selectedBucket,
+				items: [{ key: newKey, _key: oldKey }],
+			});
+			message.success("重命名成功");
+			setRenameFile(null);
+			handleRefresh();
+		} catch (e) {
+			console.error("Rename error:", e);
+			message.error(`重命名失败: ${e instanceof Error ? e.message : String(e)}`);
 		}
 	};
 
@@ -355,10 +400,13 @@ export default function BucketPage() {
 		if (droppedFiles.length === 0 || !selectedBucket) return;
 
 		setUploading(true);
+		setUploadProgress({ current: 0, total: droppedFiles.length });
 		let success = 0;
 		let failed = 0;
 
-		for (const file of droppedFiles) {
+		for (let i = 0; i < droppedFiles.length; i++) {
+			const file = droppedFiles[i];
+			setUploadProgress({ current: i + 1, total: droppedFiles.length });
 			try {
 				const base64 = await readFileAsBase64(file);
 				const key = folderPath + file.name;
@@ -417,6 +465,49 @@ export default function BucketPage() {
 
 	// Filtered files (client-side search fallback)
 	const displayFiles = files;
+
+	// Close context menu on click anywhere
+	useEffect(() => {
+		const handler = () => setContextMenu(null);
+		if (contextMenu) {
+			document.addEventListener("click", handler);
+			document.addEventListener("contextmenu", handler);
+			return () => {
+				document.removeEventListener("click", handler);
+				document.removeEventListener("contextmenu", handler);
+			};
+		}
+	}, [contextMenu]);
+
+	// Keyboard shortcuts
+	useEffect(() => {
+		const handler = (e: KeyboardEvent) => {
+			// Delete selected files
+			if (e.key === "Delete" || e.key === "Backspace") {
+				if (selectedRowKeys.length > 0 && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+					e.preventDefault();
+					handleBatchDelete();
+				}
+			}
+			// Enter to open folder or file detail
+			if (e.key === "Enter" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+				if (selectedRowKeys.length === 1) {
+					const file = files.find((f) => f.key === selectedRowKeys[0]);
+					if (file) {
+						if (file.type === "F") handleFolderClick(file.key);
+						else openDetail(file);
+					}
+				}
+			}
+			// Backspace to go up (when nothing selected and not in input)
+			if (e.key === "Backspace" && selectedRowKeys.length === 0 && folderPath && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+				e.preventDefault();
+				goUp();
+			}
+		};
+		document.addEventListener("keydown", handler);
+		return () => document.removeEventListener("keydown", handler);
+	}, [selectedRowKeys, files, folderPath]);
 
 	const pathParts = folderPath.split(DELIMITER).filter(Boolean);
 
@@ -610,15 +701,19 @@ export default function BucketPage() {
 										key: "copy",
 										icon: <CopyOutlined />,
 										label: "复制链接",
-										onClick: () =>
-											handleCopyUrl(record),
+										onClick: () => handleCopyUrl(record),
 									},
 									{
 										key: "download",
 										icon: <DownloadOutlined />,
 										label: "下载",
-										onClick: () =>
-											handleDownload(record),
+										onClick: () => handleDownload(record),
+									},
+									{
+										key: "rename",
+										icon: <EditOutlined />,
+										label: "重命名",
+										onClick: () => openRename(record),
 									},
 									{ type: "divider" },
 									{
@@ -626,8 +721,7 @@ export default function BucketPage() {
 										icon: <DeleteOutlined />,
 										label: "删除",
 										danger: true,
-										onClick: () =>
-											handleDelete(record),
+										onClick: () => handleDelete(record),
 									},
 								],
 							}}
@@ -945,7 +1039,7 @@ export default function BucketPage() {
 									fontSize: 14,
 								}}
 							>
-								上传中...
+								上传中 ({uploadProgress.current}/{uploadProgress.total})...
 							</span>
 						</>
 					) : (
@@ -1065,6 +1159,10 @@ export default function BucketPage() {
 								handleFolderClick(record.key);
 							}
 						},
+						onContextMenu: (e) => {
+							e.preventDefault();
+							setContextMenu({ x: e.clientX, y: e.clientY, file: record });
+						},
 						style: {
 							cursor:
 								record.type === "F" ? "pointer" : "default",
@@ -1168,6 +1266,83 @@ export default function BucketPage() {
 					</ol>
 				</div>
 			</Modal>
+
+			{/* Rename modal */}
+			<Modal
+				title="重命名"
+				open={!!renameFile}
+				onOk={handleRename}
+				onCancel={() => setRenameFile(null)}
+				okText="确定"
+				cancelText="取消"
+				okButtonProps={{ disabled: !renameNewName.trim() }}
+			>
+				<Input
+					value={renameNewName}
+					onChange={(e) => setRenameNewName(e.target.value)}
+					onPressEnter={handleRename}
+					autoFocus
+					placeholder="请输入新文件名"
+				/>
+			</Modal>
+
+			{/* Context menu */}
+			{contextMenu && (
+				<div
+					style={{
+						position: "fixed",
+						left: contextMenu.x,
+						top: contextMenu.y,
+						zIndex: 1000,
+						background: token.colorBgElevated,
+						borderRadius: 8,
+						boxShadow: token.boxShadowSecondary,
+						padding: "4px 0",
+						minWidth: 160,
+					}}
+				>
+					{contextMenu.file.type === "F" ? (
+						<>
+							<ContextMenuItem icon={<FolderOutlined />} label="打开" onClick={() => { handleFolderClick(contextMenu.file.key); setContextMenu(null); }} />
+							<ContextMenuItem icon={<DeleteOutlined />} label="删除" danger onClick={() => { handleDelete(contextMenu.file); setContextMenu(null); }} />
+						</>
+					) : (
+						<>
+							<ContextMenuItem icon={<FileOutlined />} label="详情" onClick={() => { openDetail(contextMenu.file); setContextMenu(null); }} />
+							<ContextMenuItem icon={<CopyOutlined />} label="复制链接" onClick={() => { handleCopyUrl(contextMenu.file); setContextMenu(null); }} />
+							<ContextMenuItem icon={<DownloadOutlined />} label="下载" onClick={() => { handleDownload(contextMenu.file); setContextMenu(null); }} />
+							<ContextMenuItem icon={<EditOutlined />} label="重命名" onClick={() => { openRename(contextMenu.file); setContextMenu(null); }} />
+							<div style={{ height: 1, background: token.colorBorderSecondary, margin: "4px 0" }} />
+							<ContextMenuItem icon={<DeleteOutlined />} label="删除" danger onClick={() => { handleDelete(contextMenu.file); setContextMenu(null); }} />
+						</>
+					)}
+				</div>
+			)}
+		</div>
+	);
+}
+
+function ContextMenuItem({ icon, label, danger, onClick }: { icon: React.ReactNode; label: string; danger?: boolean; onClick: () => void }) {
+	return (
+		<div
+			onClick={onClick}
+			style={{
+				padding: "6px 16px",
+				cursor: "pointer",
+				display: "flex",
+				alignItems: "center",
+				fontSize: 13,
+				color: danger ? "var(--ant-color-error)" : undefined,
+			}}
+			onMouseEnter={(e) => {
+				(e.currentTarget as HTMLElement).style.background = "var(--ant-color-fill-secondary)";
+			}}
+			onMouseLeave={(e) => {
+				(e.currentTarget as HTMLElement).style.background = "transparent";
+			}}
+		>
+			<span style={{ marginRight: 8, display: "flex", alignItems: "center" }}>{icon}</span>
+			{label}
 		</div>
 	);
 }
