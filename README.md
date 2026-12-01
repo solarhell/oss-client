@@ -53,6 +53,12 @@ bun run build:canary
 └── package.json
 ```
 
+## 后续计划
+
+打算把桌面端改成由 [NSH（Native Shell）](https://nsh.dev) 驱动：用 TSX 写界面，渲染成各平台的原生控件，不再用 Electrobun + WebView。
+
+在迁移之前，Electrobun 2、Tailwind CSS 4、TypeScript 7、Vite 8 这些需要迁移的大版本升级先不做（见 #2）。
+
 ## License
 
 MIT
