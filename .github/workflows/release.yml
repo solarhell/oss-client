@@ -31,7 +31,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -55,17 +55,21 @@ jobs:
       - name: Resolve version & tag
         id: meta
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            TAG="${GITHUB_REF_NAME}"
-            REF="${GITHUB_REF_NAME}"
-          elif [ -n "${{ inputs.tag }}" ]; then
+          if [ -n "${{ inputs.tag }}" ]; then
             TAG="${{ inputs.tag }}"
             REF="${{ inputs.tag }}"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            REF="${GITHUB_REF_NAME}"
           else
             TAG="v$(jq -r '.version' nsh.json)"
             REF="${GITHUB_REF_NAME}"
           fi
           VERSION="${TAG#v}"
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "Invalid resolved version: ${VERSION} (from tag=${TAG})" >&2
+            exit 1
+          fi
           DRAFT="${{ inputs.draft == true && 'true' || 'false' }}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -275,9 +279,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.prepare.outputs.tag }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            gh release view "$TAG" --json body -q '.body // ""' > "$RUNNER_TEMP/notes.md" || true
+            gh release view "$TAG" -R "${{ github.repository }}" --json body -q '.body // ""' > "$RUNNER_TEMP/notes.md" || true
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
@@ -300,7 +304,7 @@ jobs:
           mv "$RUNNER_TEMP/nsh.json.tmp" nsh.json
 
           NOTES_ARGS=()
-          if [ -s "$RUNNER_TEMP/notes.md" ]; then
+          if [ -f "$RUNNER_TEMP/notes.md" ] && [ -n "$(tr -d '[:space:]' < "$RUNNER_TEMP/notes.md")" ]; then
             NOTES_ARGS=(--notes "$RUNNER_TEMP/notes.md")
           fi
 
@@ -328,7 +332,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "${{ needs.prepare.outputs.tag }}" release-assets/* --clobber
+          gh release upload "${{ needs.prepare.outputs.tag }}" -R "${{ github.repository }}" release-assets/* --clobber
 
       - name: Create GitHub Release & Upload Assets
         if: steps.check.outputs.exists != 'true'
