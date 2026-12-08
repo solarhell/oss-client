@@ -31,7 +31,7 @@ env:
 jobs:
   prepare:
     name: Prepare Release Metadata
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -175,7 +175,7 @@ jobs:
   build-linux:
     name: Build Linux (x86_64)
     needs: prepare
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - name: Checkout repository
@@ -224,7 +224,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: [prepare, build-macos, build-windows, build-linux]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v8
