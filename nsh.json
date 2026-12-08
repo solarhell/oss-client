@@ -1,13 +1,16 @@
 {
   "name": "OSS Client",
   "id": "com.solarhell.oss-client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "build": 1,
   "nsh": ">=0.8",
   "icon": "assets/icon.png",
   "theme": "theme.json",
   "appearance": "system",
-  "locales": ["zh-CN", "en-US"],
+  "locales": [
+    "zh-CN",
+    "en-US"
+  ],
   "singleInstance": true,
   "updater": {
     "github": "solarhell/oss-client",
@@ -18,9 +21,18 @@
   },
   "window": {
     "title": "OSS Client",
-    "defaultSize": { "width": 1280, "height": 820 },
-    "minSize": { "width": 980, "height": 640 },
-    "titleBar": { "style": "hidden", "height": 44 },
+    "defaultSize": {
+      "width": 1280,
+      "height": 820
+    },
+    "minSize": {
+      "width": 980,
+      "height": 640
+    },
+    "titleBar": {
+      "style": "hidden",
+      "height": 44
+    },
     "closeOnPress": false,
     "restoreBounds": true
   },
