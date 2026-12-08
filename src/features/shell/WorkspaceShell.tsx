@@ -1,7 +1,8 @@
-import { cleanup, computed, effect, keymap, Notifications, Text, View } from "nsh";
+import { appInfo, cleanup, computed, effect, keymap, Notifications, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, TitleBar } from "nsh/base";
 import { Application, currentWindow, Menu, titleBar, Tray } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { promptForUpdate } from "nsh/updater";
 import trayIcon from "../../../assets/tray.svg";
 import { nativeApi, providerBadgeShort } from "../../services/native";
 import { activeAccount, isReadOnlyAccount } from "../../stores/accounts";
@@ -114,6 +115,14 @@ export function WorkspaceShell() {
     });
   }
 
+  if (win && !appInfo().development) {
+    try {
+      void promptForUpdate({ quiet: true, locale: settings().locale });
+    } catch {
+      // Ignore outside packaged updater runtime
+    }
+  }
+
   // Native Desktop Application Menu synced with active state & locale
   effect(() => {
     // Track locale and reactive toggles
@@ -127,6 +136,16 @@ export function WorkspaceShell() {
           label: "OSS Client",
           submenu: [
             { role: "about" },
+            {
+              label: t("settings.checkForUpdates"),
+              onSelect: () => {
+                if (appInfo().development) {
+                  toast.info(t("settings.updateDevOnly"));
+                  return;
+                }
+                void promptForUpdate({ locale: settings().locale });
+              },
+            },
             { type: "separator" },
             {
               label: t("settings.title"),

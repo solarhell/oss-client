@@ -9,6 +9,10 @@
   "appearance": "system",
   "locales": ["zh-CN", "en-US"],
   "singleInstance": true,
+  "updater": {
+    "github": "solarhell/oss-client",
+    "publicKey": "aEct7vYBiXmVnmn8JPVHSPBUGl3VnV7AdvmPmovyBPo="
+  },
   "application": {
     "quitMode": "platform"
   },

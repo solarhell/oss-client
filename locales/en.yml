@@ -298,3 +298,8 @@ settings:
   trayDefaultBucket: "Default active bucket"
   trayPrefix: "Prefix"
   openGallery: "Open UI Component Gallery"
+  about: "About & Updates"
+  version: "Current Version"
+  checkForUpdates: "Check for Updates..."
+  updateDevOnly: "Update checks are disabled in development builds"
+  updateAutoHint: "Update feed: GitHub Releases (Ed25519 signed)"

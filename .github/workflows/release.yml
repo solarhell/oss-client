@@ -1,6 +1,17 @@
 name: Release
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+      draft:
+        description: "Publish as draft release"
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
@@ -36,6 +47,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       draft: ${{ steps.meta.outputs.draft }}
+      ref: ${{ steps.meta.outputs.ref }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -45,17 +57,21 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then
             TAG="${GITHUB_REF_NAME}"
+            REF="${GITHUB_REF_NAME}"
           elif [ -n "${{ inputs.tag }}" ]; then
             TAG="${{ inputs.tag }}"
+            REF="${{ inputs.tag }}"
           else
             TAG="v$(jq -r '.version' nsh.json)"
+            REF="${GITHUB_REF_NAME}"
           fi
           VERSION="${TAG#v}"
           DRAFT="${{ inputs.draft == true && 'true' || 'false' }}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
-          echo "Resolved release: tag=${TAG} version=${VERSION} draft=${DRAFT}"
+          echo "ref=${REF}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: tag=${TAG} version=${VERSION} draft=${DRAFT} ref=${REF}"
 
   build-macos:
     name: Build macOS (${{ matrix.arch }})
@@ -69,6 +85,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -94,19 +112,24 @@ jobs:
           nsh package --target macos --arch "${{ matrix.arch }}" --app-version "${{ needs.prepare.outputs.version }}" -o "$RUNNER_TEMP/pkg"
           ls -la "$RUNNER_TEMP/pkg"
 
-      - name: Create .zip & .dmg archives
+      - name: Create .tar.gz & .dmg archives
         run: |
-          TAG="${{ needs.prepare.outputs.tag }}"
+          VERSION="${{ needs.prepare.outputs.version }}"
           ARCH="${{ matrix.arch }}"
-          ditto -c -k --sequesterRsrc --keepParent \
-            "$RUNNER_TEMP/pkg/OSS Client.app" \
-            "$RUNNER_TEMP/dist/OSS-Client-${TAG}-macos-${ARCH}.zip"
+          TAR_SRC=$(find "$RUNNER_TEMP/pkg" -maxdepth 1 -name '*.tar.gz' | head -n 1)
+          if [ -n "$TAR_SRC" ]; then
+            cp "$TAR_SRC" "$RUNNER_TEMP/dist/OSS-Client-${VERSION}-macos-${ARCH}.tar.gz"
+          else
+            COPYFILE_DISABLE=1 tar -czf \
+              "$RUNNER_TEMP/dist/OSS-Client-${VERSION}-macos-${ARCH}.tar.gz" \
+              -C "$RUNNER_TEMP/pkg" "OSS Client.app"
+          fi
           cp -R "$RUNNER_TEMP/pkg/OSS Client.app" "$RUNNER_TEMP/dmg-stage/"
           ln -s /Applications "$RUNNER_TEMP/dmg-stage/Applications"
           hdiutil create -volname "OSS Client" \
             -srcfolder "$RUNNER_TEMP/dmg-stage" \
             -ov -format UDZO \
-            "$RUNNER_TEMP/dist/OSS-Client-${TAG}-macos-${ARCH}.dmg"
+            "$RUNNER_TEMP/dist/OSS-Client-${VERSION}-macos-${ARCH}.dmg"
           ls -lh "$RUNNER_TEMP/dist"
 
       - name: Upload macOS artifacts
@@ -127,6 +150,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -163,7 +188,7 @@ jobs:
           Get-ChildItem -Path $pkg
           $zip = Get-ChildItem -Path $pkg -Filter "*.zip" | Select-Object -First 1
           if (-not $zip) { throw "No Windows zip produced by nsh package" }
-          Copy-Item $zip.FullName (Join-Path $dist "OSS-Client-${{ needs.prepare.outputs.tag }}-windows-x86_64.zip")
+          Copy-Item $zip.FullName (Join-Path $dist "OSS-Client-${{ needs.prepare.outputs.version }}-windows-x86_64.zip")
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
@@ -180,6 +205,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
 
       - name: Install Linux system dependencies
         run: |
@@ -207,11 +234,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pkg" "$RUNNER_TEMP/dist"
           nsh package --target linux --format deb --app-version "${{ needs.prepare.outputs.version }}" -o "$RUNNER_TEMP/pkg"
           ls -la "$RUNNER_TEMP/pkg"
-          TAG="${{ needs.prepare.outputs.tag }}"
+          VERSION="${{ needs.prepare.outputs.version }}"
           TAR=$(find "$RUNNER_TEMP/pkg" -maxdepth 1 -name '*.tar.gz' | head -n 1)
           DEB=$(find "$RUNNER_TEMP/pkg" -maxdepth 1 -name '*.deb' | head -n 1)
-          test -n "$TAR" && cp "$TAR" "$RUNNER_TEMP/dist/OSS-Client-${TAG}-linux-x86_64.tar.gz"
-          test -n "$DEB" && cp "$DEB" "$RUNNER_TEMP/dist/OSS-Client-${TAG}-linux-x86_64.deb"
+          test -n "$TAR" && cp "$TAR" "$RUNNER_TEMP/dist/OSS-Client-${VERSION}-linux-x86_64.tar.gz"
+          test -n "$DEB" && cp "$DEB" "$RUNNER_TEMP/dist/OSS-Client-${VERSION}-linux-x86_64.deb"
           ls -lh "$RUNNER_TEMP/dist"
 
       - name: Upload Linux artifacts
@@ -222,15 +249,73 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish GitHub Release
+    name: Publish GitHub Release & Update Manifest
     needs: [prepare, build-macos, build-windows, build-linux]
     runs-on: ubuntu-26.04
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | NSH_VERSION="$NSH_VERSION" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       - name: Download all artifacts
         uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Check existing release & fetch notes
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            gh release view "$TAG" --json body -q '.body // ""' > "$RUNNER_TEMP/notes.md" || true
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate signed NSH update manifest (latest.json)
+        env:
+          NSH_UPDATER_KEY: ${{ secrets.NSH_UPDATER_KEY }}
+        run: |
+          if [ -z "$NSH_UPDATER_KEY" ]; then
+            echo "Error: NSH_UPDATER_KEY secret is not configured" >&2
+            exit 1
+          fi
+          trap 'rm -f "$RUNNER_TEMP/updater.secret"' EXIT
+          printf '%s' "$NSH_UPDATER_KEY" > "$RUNNER_TEMP/updater.secret"
+          chmod 600 "$RUNNER_TEMP/updater.secret"
+
+          VERSION="${{ needs.prepare.outputs.version }}"
+          TAG="${{ needs.prepare.outputs.tag }}"
+          jq --arg v "$VERSION" '.version = $v' nsh.json > "$RUNNER_TEMP/nsh.json.tmp"
+          mv "$RUNNER_TEMP/nsh.json.tmp" nsh.json
+
+          NOTES_ARGS=()
+          if [ -s "$RUNNER_TEMP/notes.md" ]; then
+            NOTES_ARGS=(--notes "$RUNNER_TEMP/notes.md")
+          fi
+
+          nsh update-manifest \
+            --entry . \
+            --key "$RUNNER_TEMP/updater.secret" \
+            "${NOTES_ARGS[@]}" \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/${TAG}" \
+            -o release-assets \
+            "release-assets/OSS-Client-${VERSION}-macos-arm64.tar.gz" \
+            "release-assets/OSS-Client-${VERSION}-macos-x86_64.tar.gz" \
+            "release-assets/OSS-Client-${VERSION}-windows-x86_64.zip" \
+            "release-assets/OSS-Client-${VERSION}-linux-x86_64.tar.gz"
+
+          cat release-assets/latest.json
 
       - name: Generate SHA256SUMS.txt
         run: |
@@ -238,7 +323,15 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           ls -lh
 
+      - name: Upload assets to existing Release
+        if: steps.check.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ needs.prepare.outputs.tag }}" release-assets/* --clobber
+
       - name: Create GitHub Release & Upload Assets
+        if: steps.check.outputs.exists != 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}

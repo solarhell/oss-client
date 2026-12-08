@@ -1,5 +1,6 @@
-import { Scroll, Text, View, type JSX } from "nsh";
+import { appInfo, Scroll, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
+import { promptForUpdate } from "nsh/updater";
 import { nativeApi } from "../../services/native";
 import { accounts } from "../../stores/accounts";
 import { buckets } from "../../stores/buckets";
@@ -211,6 +212,32 @@ export function SettingsView() {
                   placeholder="uploads/"
                 />
               </Field>
+            </View>
+          </SettingsCard>
+
+          {/* About & Updates */}
+          <SettingsCard title={t("settings.about")}>
+            <View class="flex-row items-center justify-between gap-4">
+              <View style={{ gap: 4, flex: 1 }}>
+                <Text style={{ fontSize: 13, fontWeight: "600", color: colors.text }}>
+                  {`${t("settings.version")}: v${appInfo().version ?? "dev"} · OSS SDK v${nativeApi.sdkVersion()}`}
+                </Text>
+                <Text style={{ fontSize: 12, color: colors.muted }}>
+                  {t("settings.updateAutoHint")}
+                </Text>
+              </View>
+              <Button
+                size="sm"
+                variant="secondary"
+                label={t("settings.checkForUpdates")}
+                onPress={() => {
+                  if (appInfo().development) {
+                    toast.info(t("settings.updateDevOnly"));
+                    return;
+                  }
+                  void promptForUpdate({ locale: settings().locale });
+                }}
+              />
             </View>
           </SettingsCard>
 
