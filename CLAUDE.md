@@ -1,25 +1,28 @@
 # CLAUDE.md
 
-## 工具链
+This repository is `oss-client`, rewritten on Native Shell (`longbridge/nsh` v0.8.1) in **Mixed Mode** (`App.tsx` + `src/` TSX UI on native AppKit/desktop + `ext/oss-native` + pure-Rust `crates/oss-sdk`).
 
-- 本项目全部使用 **Bun** 工具链，禁止使用 npm/yarn/pnpm
-  - 安装依赖: `bun install`
-  - 运行脚本: `bun run <script>`
-  - 添加依赖: `bun add <package>`
-  - 移除依赖: `bun remove <package>`
-- 构建前端: `bun run hmr`（开发）或 `bunx vite build`（生产）
-- 启动应用: `bun run dev`
+## Commands
 
-## 项目结构
+- Check Rust workspace: `cargo test --workspace` and `cargo clippy --workspace --all-targets`
+- Check TSX + NSH types: `nsh check`
+- Build NSH app: `nsh build`
+- Run headless UI tests: `nsh test`
+- Run desktop app (macOS dev): `nsh run --target macos`
 
-- `src/bun/` — 主进程（Bun 运行时），处理 RPC、文件操作、云存储 SDK
-- `src/mainview/` — WebView 前端（React 19 + TypeScript + Ant Design + Tailwind）
-- `src/shared/` — 共享类型定义（RPC schema 等）
-- 框架是 **Electrobun**，不是 Electron，不要使用 Electron API
+## Architecture
 
-## 开发规范
+- `DESIGN.md`: Source of truth for semantic Light/Dark tokens, alignment spines, concentric corners, Motion tokens & screen Motion inventory, Finishing & Accessibility checklists.
+- `theme.json`: NSH Light/Dark semantic theme variables consumed by `nsh.json` and `src/theme/`.
+- `crates/oss-sdk`: Pure-Rust object storage SDK implementing unified `StorageDriver` over `S3V4Driver` (R2/TOS/S3/COS/Kodo/MinIO/RustFS) and `AliyunOssDriver` (`OSS4-HMAC-SHA256`, CNAME/Stat/Info/CORS/Multipart/RestoreObject/CRC64), streaming multipart `TransferManager`, and 3-mode `sync` engine.
+- `ext/oss-native`: NSH `#[native_module("oss-native")]` crate bridging `oss-sdk`, local profile/transfer storage, `move_to_trash`, `cache_dir()` sync logs, and native OS file/folder/save dialogs into TSX.
+- `src/theme/` & `src/ui/`: Design tokens, motion helpers, Canvas vector `Icon`, and shared wrappers around `nsh/base` (feature code must NOT use raw hex colors, RGBA literals, or Tailwind palette utilities).
+- `src/stores/`: Signal-based reactive stores (`accounts`, `buckets`, `browser`, `transfers`, `sync`, `settings`).
+- `src/features/`: Feature workspaces (`shell`, `accounts`, `buckets`, `browser`, `inspector`, `transfers`, `sync`, `command`, `settings`).
 
-- 所有 URL 统一使用 HTTPS
-- 云存储 SDK 运行在 Bun 主进程，通过 RPC 暴露给前端
-- 状态管理用 Zustand
-- UI 组件库用 Ant Design 6
+## Non-Negotiables
+
+- Zero raw color literals or Tailwind palette classes in `src/features/` or `App.tsx`.
+- Every `#[module]` / `#[class]` public item in `ext/oss-native` has `///` doc comments (avoiding `nsh build` missing-docs warnings).
+- In TSX components, never destructure props (`props.foo` keeps reactive tracking intact) and always wrap strings inside `<Text>`.
+- Never store or leak secret credentials cleanly outside local profile storage; never delete buckets without exact name confirmation; cloud-authoritative sync uses OS trash (`move_to_trash`).

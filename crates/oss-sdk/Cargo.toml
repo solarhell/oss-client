@@ -1,0 +1,33 @@
+[package]
+name = "oss-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+base64 = "0.23"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+futures-util = "0.3"
+hex = "0.4"
+hmac = "0.13"
+http-body-util = "0.1"
+md-5 = "0.11"
+mime_guess = "2"
+percent-encoding = "2"
+quick-xml = "0.42"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "gzip", "socks", "system-proxy"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }
+url = "2"
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+wiremock = "0.6"

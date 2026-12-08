@@ -1,4 +1,5 @@
-node_modules/
+.nsh/
+target/
 dist/
 build/
 *.app
@@ -12,9 +13,6 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
-
-# Bun
-bun.lock
 
 # Env
 .env

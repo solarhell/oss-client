@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/oss-sdk",
+]
+exclude = [
+  "ext/oss-native",
+]
+
+[workspace.package]
+edition = "2024"
+version = "2.0.0"
+license = "MIT"
