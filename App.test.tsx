@@ -91,7 +91,7 @@ function makeCommonModules(stateObj: ReturnType<typeof makePopulatedState>) {
 
   return {
     "oss-native": {
-      "OssBridge.sdkVersion": "2.0.0",
+      "OssBridge.sdkVersion": "0.1.0",
       "OssBridge.loadStateJson": JSON.stringify(stateObj),
       "OssBridge.detectCliProfiles": async () => "[]",
       "OssBridge.importCliProfiles": async () =>
@@ -215,7 +215,7 @@ function makeCommonModules(stateObj: ReturnType<typeof makePopulatedState>) {
                 ]
               : [{ storage_class: "Standard", object_count: 42, total_bytes: 13107200 }],
         }),
-      "OssBridge.readPreviewText": async () => '{\n  "service": "oss-client",\n  "version": "2.0.0"\n}',
+      "OssBridge.readPreviewText": async () => '{\n  "service": "oss-client",\n  "version": "0.1.0"\n}',
       "OssBridge.pickFolders": async () => ["/tmp/sync-local-site"],
       "OssBridge.computeSyncDiff": async (
         _acc: string,

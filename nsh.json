@@ -1,7 +1,7 @@
 {
   "name": "OSS Client",
   "id": "com.solarhell.oss-client",
-  "version": "2.0.0",
+  "version": "0.1.0",
   "build": 1,
   "nsh": ">=0.8",
   "icon": "assets/icon.png",
