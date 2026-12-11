@@ -1,6 +1,6 @@
 # OSS Client
 
-面向对象存储的原生跨平台桌面客户端，基于 **Native Shell ([longbridge/nsh](https://nsh.dev) v0.8.1)** Mixed 模式（TSX 原生界面 + Rust 原生桥接）与纯 Rust 双协议内核 (`crates/oss-sdk`) 构建。
+面向对象存储的原生跨平台桌面客户端，基于 **Native Shell ([longbridge/nsh](https://nsh.dev) v0.9.0)** Mixed 模式（TSX 原生界面 + Rust 原生桥接）与纯 Rust 双协议内核 (`crates/oss-sdk`) 构建。
 
 ## 核心架构
 

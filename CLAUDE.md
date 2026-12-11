@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This repository is `oss-client`, rewritten on Native Shell (`longbridge/nsh` v0.8.1) in **Mixed Mode** (`App.tsx` + `src/` TSX UI on native AppKit/desktop + `ext/oss-native` + pure-Rust `crates/oss-sdk`).
+This repository is `oss-client`, rewritten on Native Shell (`longbridge/nsh` v0.9.0) in **Mixed Mode** (`App.tsx` + `src/` TSX UI on native AppKit/desktop + `ext/oss-native` + pure-Rust `crates/oss-sdk`).
 
 ## Commands
 
