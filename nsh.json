@@ -3,7 +3,7 @@
   "id": "com.solarhell.oss-client",
   "version": "0.2.0",
   "build": 1,
-  "nsh": ">=0.8",
+  "nsh": ">=0.9",
   "icon": "assets/icon.png",
   "theme": "theme.json",
   "appearance": "system",
