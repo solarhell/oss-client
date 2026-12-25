@@ -9,7 +9,6 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use nsh_core::file_dialog::{OpenDialog, SaveDialog};
 use nsh_core::prelude::*;
 use oss_sdk::SdkResult;
 use oss_sdk::driver::{StorageDriver, build_public_url, create_driver, list_all_objects};
@@ -944,11 +943,16 @@ impl OssBridge {
         multiple: bool,
         title: Option<String>,
     ) -> Result<Option<Vec<String>>, String> {
-        let mut dialog = OpenDialog::files().multiple(multiple);
+        let mut dialog = file_dialog();
         if let Some(t) = title {
             dialog = dialog.title(t);
         }
-        let picked = pick_paths(dialog).await?;
+        let picked = if multiple {
+            let list = dialog.open_files().await?;
+            if list.is_empty() { None } else { Some(list) }
+        } else {
+            dialog.open_file().await?.map(|p| vec![p])
+        };
         Ok(picked.map(|list| {
             list.into_iter()
                 .map(|p| p.to_string_lossy().into_owned())
@@ -961,11 +965,16 @@ impl OssBridge {
         multiple: bool,
         title: Option<String>,
     ) -> Result<Option<Vec<String>>, String> {
-        let mut dialog = OpenDialog::folders().multiple(multiple);
+        let mut dialog = file_dialog();
         if let Some(t) = title {
             dialog = dialog.title(t);
         }
-        let picked = pick_paths(dialog).await?;
+        let picked = if multiple {
+            let list = dialog.open_folders().await?;
+            if list.is_empty() { None } else { Some(list) }
+        } else {
+            dialog.open_folder().await?.map(|p| vec![p])
+        };
         Ok(picked.map(|list| {
             list.into_iter()
                 .map(|p| p.to_string_lossy().into_owned())
@@ -978,11 +987,11 @@ impl OssBridge {
         default_name: String,
         title: Option<String>,
     ) -> Result<Option<String>, String> {
-        let mut dialog = SaveDialog::new().file_name(default_name);
+        let mut dialog = file_dialog().file_name(default_name);
         if let Some(t) = title {
             dialog = dialog.title(t);
         }
-        let path = pick_save_path(dialog).await?;
+        let path = dialog.save_file().await?;
         Ok(path.map(|p| p.to_string_lossy().into_owned()))
     }
 
